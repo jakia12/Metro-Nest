@@ -28,6 +28,7 @@ function ContactForm({ propertyId }) {
     name: "",
     email: "",
     phone: "",
+    property_type: "",
     message: "",
   });
   const [submitting, setSubmitting] = useState(false);
@@ -43,26 +44,54 @@ function ContactForm({ propertyId }) {
 
     setSubmitting(true);
 
+    const payload = {
+      ...formData,
+      propertyId: propertyId,
+      source: "Website Form",
+    };
+
     try {
-      const response = await fetch("/api/leads", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          ...formData,
-          propertyId: propertyId,
-          source: "Website Form",
+      // Submit to both API and n8n webhook in parallel
+      const [apiResponse, webhookResponse] = await Promise.allSettled([
+        // 1. Submit to existing leads API (for database storage)
+        fetch("/api/leads", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payload),
         }),
-      });
+        // 2. Submit to n8n webhook (for automation)
+        // Replace with your actual n8n webhook URL
+        fetch(process.env.NEXT_PUBLIC_N8N_WEBHOOK_URL || "https://your-n8n-instance.com/webhook/property-contact-form", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payload),
+        }).catch(err => {
+          console.warn("n8n webhook failed (non-critical):", err);
+          return { ok: false };
+        })
+      ]);
 
-      const result = await response.json();
-
-      if (result.success) {
+      // Check API response (primary)
+      if (apiResponse.status === "fulfilled" && apiResponse.value.ok) {
+        const result = await apiResponse.value.json();
         toast.success(result.message || "Thank you! We'll contact you soon.");
-        setFormData({ name: "", email: "", phone: "", message: "" });
+        setFormData({ name: "", email: "", phone: "", property_type: "", message: "" });
       } else {
+        const result = apiResponse.status === "fulfilled" 
+          ? await apiResponse.value.json() 
+          : { error: "Failed to submit" };
         toast.error(result.error || "Failed to send message");
+      }
+
+      // Log webhook status (non-blocking)
+      if (webhookResponse.status === "fulfilled" && webhookResponse.value.ok) {
+        console.log("✓ n8n webhook notification sent");
+      } else {
+        console.warn("⚠ n8n webhook failed (non-critical)");
       }
     } catch (error) {
       console.error("Error submitting form:", error);
@@ -125,6 +154,29 @@ function ContactForm({ propertyId }) {
           onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
           className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-[#444] placeholder:text-[#444] outline-none focus:border-[#f05454] focus:ring-1 focus:ring-[#f05454]/20"
         />
+      </div>
+
+      <div className="space-y-1">
+        <label
+          htmlFor="contact-property-type"
+          className="text-[14px] font-medium text-slate-700 mb-[10px] block"
+        >
+          Property Type
+        </label>
+        <select
+          id="contact-property-type"
+          value={formData.property_type}
+          onChange={(e) => setFormData({ ...formData, property_type: e.target.value })}
+          className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-[#444] outline-none focus:border-[#f05454] focus:ring-1 focus:ring-[#f05454]/20"
+        >
+          <option value="">Select property type</option>
+          <option value="Residential">Residential</option>
+          <option value="Commercial">Commercial</option>
+          <option value="Land">Land</option>
+          <option value="Industrial">Industrial</option>
+          <option value="Mixed-Use">Mixed-Use</option>
+          <option value="Other">Other</option>
+        </select>
       </div>
 
       <div className="space-y-1">
